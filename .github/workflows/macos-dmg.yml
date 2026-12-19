@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '补 dmg 的 Release tag(如 v1.1.2;留空 = 本次触发所用 ref)'
+        description: '补 dmg 的 Release tag(如 v1.1.2;代码取默认分支最新,版本号须与 tag 一致)'
         required: false
         type: string
 
@@ -32,8 +32,9 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
+        # dispatch 时 = 所选分支最新提交(总含最新构建脚本);tag push 时 = tag 提交
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -49,6 +50,9 @@ jobs:
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           VER=$(node -p "require('./package.json').version")
+          if [ "v$VER" != "$TAG" ]; then
+            echo "package.json 版本 $VER 与目标 tag $TAG 不一致,拒传(当前 checkout 的代码可能不是该 Release 的代码)"; exit 1
+          fi
           for i in $(seq 1 60); do
             gh release view "$TAG" >/dev/null 2>&1 && break
             echo "等待 Release $TAG 创建 ... ($i/60)"
