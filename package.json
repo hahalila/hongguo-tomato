@@ -1,0 +1,138 @@
+{
+  "name": "hongguo-downloader",
+  "version": "1.1.0",
+  "description": "红果短剧全集批量下载器（Windows 桌面版）",
+  "main": "main.js",
+  "license": "GPL-3.0",
+  "scripts": {
+    "start": "electron .",
+    "dev": "node scripts/dev.js",
+    "dev:react": "vite",
+    "build:react": "vite build",
+    "build": "npm run build:react && electron-builder --win",
+    "build:zip": "npm run build:react && electron-builder --win --dir && node scripts/make-zip.js",
+    "build:dir": "npm run build:react && electron-builder --win --dir",
+    "build:portable": "npm run build:react && electron-builder --win portable",
+    "build:installer": "npm run build:react && electron-builder --win nsis",
+    "pack": "electron-builder --dir",
+    "zip": "node scripts/make-zip.js"
+  },
+  "dependencies": {
+    "axios": "^1.13.2"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^8.2.2",
+    "electron": "^28.3.3",
+    "electron-builder": "^24.13.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vite": "^5.4.11",
+    "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "com.hongguo.downloader",
+    "productName": "红果番茄创作工作台",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "dist-react/**/*",
+      "src/native/**/*",
+      "src/store.js"
+    ],
+    "asar": true,
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "extraResources": [],
+    "extraFiles": [
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      },
+      {
+        "from": "NOTICE",
+        "to": "NOTICE.txt"
+      },
+      {
+        "from": "THIRD-PARTY-NOTICES.md",
+        "to": "THIRD-PARTY-NOTICES.md"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "requestedExecutionLevel": "asInvoker",
+      "extraResources": [
+        {
+          "from": "sidecar",
+          "to": "sidecar",
+          "filter": [
+            "*.exe"
+          ]
+        },
+        {
+          "from": "build/ffmpeg",
+          "to": "bin",
+          "filter": [
+            "ffmpeg.exe",
+            "ffprobe.exe",
+            "*.txt",
+            "COPYING.*",
+            "LICENSE.md"
+          ]
+        }
+      ]
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.utilities",
+      "identity": null,
+      "extraResources": [
+        {
+          "from": "sidecar-mac/${arch}",
+          "to": "sidecar",
+          "filter": [
+            "Tomato-Novel-Downloader"
+          ]
+        },
+        {
+          "from": "build/ffmpeg-mac/${arch}",
+          "to": "bin",
+          "filter": [
+            "ffmpeg",
+            "ffprobe"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-便携版.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "红果短剧下载器",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    }
+  }
+}
