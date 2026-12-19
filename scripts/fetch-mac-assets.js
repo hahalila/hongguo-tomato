@@ -4,7 +4,8 @@
  *   - sidecar-mac/<arch>/Tomato-Novel-Downloader   番茄下载器(Tomato-Novel-Downloader 官方 release)
  *   - build/ffmpeg-mac/<arch>/{ffmpeg,ffprobe}      ffmpeg.martin-riedl.de mac 静态构建(签名版)
  *
- * 本地已存在且哈希匹配则跳过;不匹配或缺失则下载并校验(release 通道失败会尝试 snapshot 通道)。
+ * 本地已存在且哈希匹配则跳过;不匹配或缺失则下载并校验。ffmpeg 按站点日期目录锁定具体构建
+ * (ffmpeg 9.1,见 FFMPEG_RELEASE),升级时换日期目录并更新哈希。
  * CI(macOS runner)与本脚本共用,保证两端产物一致。
  *
  * 用法:
@@ -21,9 +22,12 @@ const yauzl = require('yauzl');
 const ROOT = path.resolve(__dirname, '..');
 const SIDECAR_VERSION = 'v2.5.2';
 
-function riedl(arch, channel, name) {
-  return `https://ffmpeg.martin-riedl.de/redirect/latest/macos/${arch}/${channel}/${name}.zip`;
+// 按日期目录锁定的具体构建(长期可下载、内容不变);
+// redirect/latest/macos/<arch>/<channel>/<name>.zip 会随上游发新版漂移,勿用于 pin
+function riedlDated(arch, dir, name) {
+  return `https://ffmpeg.martin-riedl.de/download/macos/${arch}/${dir}/${name}.zip`;
 }
+const FFMPEG_RELEASE = { arm64: '1795207104_9.1', amd64: '1795212433_9.1' }; // ffmpeg 9.1(2026-11-20 构建,站点已签名)
 
 const ASSETS = [
   {
@@ -38,23 +42,23 @@ const ASSETS = [
   },
   {
     out: 'build/ffmpeg-mac/arm64/ffmpeg', member: 'ffmpeg',
-    urls: [riedl('arm64', 'release', 'ffmpeg'), riedl('arm64', 'snapshot', 'ffmpeg')],
-    sha256: '2e11c6f90993cdb79fff84d3f90044d28316b310e75b3e030cfc9a54f2c9d384',
+    urls: [riedlDated('arm64', FFMPEG_RELEASE.arm64, 'ffmpeg')],
+    sha256: 'bc18dd239c4e699e080f0d92d3707004a160da54e12f8d4946e4145080143d40',
   },
   {
     out: 'build/ffmpeg-mac/arm64/ffprobe', member: 'ffprobe',
-    urls: [riedl('arm64', 'release', 'ffprobe'), riedl('arm64', 'snapshot', 'ffprobe')],
-    sha256: '2738aa46a7f9acbc8ab09a6715554c90f7de603171ac403726765685df6a0059',
+    urls: [riedlDated('arm64', FFMPEG_RELEASE.arm64, 'ffprobe')],
+    sha256: '9f0f5582b5d59c26279309b71fa8d7e2cec23910a2dfb0212e6724f2e18a521d',
   },
   {
     out: 'build/ffmpeg-mac/x64/ffmpeg', member: 'ffmpeg',
-    urls: [riedl('amd64', 'release', 'ffmpeg'), riedl('amd64', 'snapshot', 'ffmpeg')],
-    sha256: 'b25689cf2211c0582d317e849912769a1f1c93904fe102c485b5364a425633d1',
+    urls: [riedlDated('amd64', FFMPEG_RELEASE.amd64, 'ffmpeg')],
+    sha256: '1d6e304464619a50c36dfc9a6a2f08bc124cef7f7901fa66158b9d5df1da9be2',
   },
   {
     out: 'build/ffmpeg-mac/x64/ffprobe', member: 'ffprobe',
-    urls: [riedl('amd64', 'release', 'ffprobe'), riedl('amd64', 'snapshot', 'ffprobe')],
-    sha256: '82c209f0268b7edd20ebd802529ff7258d4f56968e56c1a01e5cec6634619025',
+    urls: [riedlDated('amd64', FFMPEG_RELEASE.amd64, 'ffprobe')],
+    sha256: '08628babfba2b69c83f5071586d75207feb698594304e4bee0c5c134a258f1d1',
   },
 ];
 
