@@ -1,0 +1,61 @@
+# macOS dmg 构建:在 GitHub 的 mac 云机上组装 .app 并产出 .dmg 拖拽安装镜像,
+# 上传到对应 GitHub Release(zip 仍在 Windows 本地打,见 交接说明.md)。
+#
+# 触发:
+#   - 推送 v* tag(本地 gh release create 之后推 tag,或先推 tag 再建 Release 都行,
+#     上传步骤会等 Release 出现,最多 10 分钟);
+#   - 手动运行(workflow_dispatch)填 tag,用于给已发布的版本补 dmg。
+name: macOS dmg
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '补 dmg 的 Release tag(如 v1.1.2;留空 = 本次触发所用 ref)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-dmg-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dmg:
+    runs-on: macos-14
+    env:
+      # mac 打包只需要 electron 的版本号与 darwin zip(脚本自拉),不必下载 runner 上的 win electron 二进制
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:react
+      - run: node scripts/fetch-mac-assets.js
+      - run: node scripts/build-mac-manual.js arm64
+      - run: node scripts/build-mac-manual.js x64
+      - name: 上传 dmg 到 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER=$(node -p "require('./package.json').version")
+          for i in $(seq 1 60); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            echo "等待 Release $TAG 创建 ... ($i/60)"
+            sleep 10
+          done
+          gh release view "$TAG" >/dev/null || { echo "未找到 Release $TAG"; exit 1; }
+          mkdir -p dist/ascii
+          cp "dist/红果番茄创作工作台-$VER-mac-arm64.dmg" "dist/ascii/hongguo-downloader-$VER-mac-arm64.dmg"
+          cp "dist/红果番茄创作工作台-$VER-mac-x64.dmg"   "dist/ascii/hongguo-downloader-$VER-mac-x64.dmg"
+          gh release upload "$TAG" dist/ascii/*.dmg --clobber

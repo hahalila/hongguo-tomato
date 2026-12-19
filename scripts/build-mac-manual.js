@@ -10,6 +10,7 @@
  *
  * 用法：node scripts/build-mac-manual.js <arm64|x64>
  * 产物：dist/<显示名>-<版本>-mac-<arch>.zip（未签名，首次打开需右键->打开）
+ *       在 macOS 上运行时（如 GitHub Actions macos runner）另产 .dmg 拖拽安装镜像
  */
 const fs = require('fs');
 const path = require('path');
@@ -195,6 +196,25 @@ async function main() {
     zipfile.end();
   });
   console.log('完成:', OUT_ZIP, (fs.statSync(OUT_ZIP).size / 1048576).toFixed(1) + 'MB');
+
+  // 在 macOS 上(macOS runner / 真机)额外产出 .dmg 拖拽安装镜像:hdiutil 为系统自带。
+  // 用系统 unzip 把刚打好的 zip 解到暂存目录——它按 unix mode 还原权限位并重建 symlink 条目,
+  // 得到可启动的 .app;磁盘上直接解包的 Electron.app 缺 framework symlink,不能直接做镜像。
+  if (process.platform === 'darwin') {
+    const { spawnSync } = require('child_process');
+    const stage = OUT_BASE + '_dmg';
+    rmrf(stage);
+    fs.mkdirSync(stage, { recursive: true });
+    let r = spawnSync('unzip', ['-q', OUT_ZIP, '-d', stage]);
+    if (r.status !== 0) throw new Error('unzip 解包失败: ' + (r.stderr || '').toString());
+    fs.symlinkSync('/Applications', path.join(stage, 'Applications'));
+    const OUT_DMG = path.join(ROOT, 'dist', `${DISPLAY_NAME}-${pkg.version}-mac-${ARCH}.dmg`);
+    rmrf(OUT_DMG);
+    r = spawnSync('hdiutil', ['create', '-volname', DISPLAY_NAME, '-srcfolder', stage, '-ov', '-format', 'UDZO', OUT_DMG]);
+    if (r.status !== 0) throw new Error('hdiutil create 失败: ' + (r.stderr || '').toString());
+    rmrf(stage);
+    console.log('完成:', OUT_DMG, (fs.statSync(OUT_DMG).size / 1048576).toFixed(1) + 'MB');
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
