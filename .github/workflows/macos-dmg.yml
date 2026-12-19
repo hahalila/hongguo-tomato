@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   dmg:
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       # mac 打包只需要 electron 的版本号与 darwin zip(脚本自拉),不必下载 runner 上的 win electron 二进制
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
