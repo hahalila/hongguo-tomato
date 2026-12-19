@@ -6,9 +6,10 @@
 // Changes: per-request synthetic IDs; no captured device identity; pure JS SM3;
 // bounded HTTPS transport; exact episode matching; supported codec selection.
 // Crypto tables and SDK protocol constants below are not user credentials.
+// 2026-12-19: 取链改走 ./app-playback（jackotom v10.0.2 v5 签名 + 注册设备）；
+// 本文件保留旧 gorgon 签名栈仅供分集列表 detail 接口使用。
 const crypto = require('node:crypto');
 const sm3 = require('./sm3');
-const { normalizeDownloadQuality, meetsDownloadQuality } = require('./download-quality');
 const localId = () => String(1000000000000000n + BigInt('0x' + crypto.randomBytes(6).toString('hex')));
 const PROCESS_NONCE = crypto.randomBytes(18).toString('base64url');
 const PROCESS_STARTED = Date.now();
@@ -23,8 +24,6 @@ const DEVICE = {
     update_version_code: '71332', host_abi: 'arm64-v8a', dragon_device_type: 'phone', pv_player: '71332',
     compliance_status: '0', need_personal_recommend: '1', player_so_load: '1', is_android_pad_screen: '0',
 };
-function str(value, fallback = '') { return String(value == null ? fallback : value).trim(); }
-function cleanUrl(value) { return str(value).replace(/\\\//g, '/').replace(/\\u0026/g, '&').replace(/&amp;/g, '&'); }
 function jsonBody(value) { try { return JSON.parse(value); } catch { return null; } }
 // 签名对 query 字节级敏感：python urllib.parse.quote 的 ['!'*'()'] 兜底编码行为须保持一致
 function pythonUrlEncode(values) {
@@ -141,49 +140,6 @@ function signedVideoRequest(payload, endpoint = VIDEO_API) {
     };
     return { url, headers, body };
 }
-function parseFallback(value) {
-    if (typeof value === 'string') { const parsed = jsonBody(value); return parsed?.fallback_api || value; }
-    if (Array.isArray(value)) return str(value[0]);
-    return str(value?.fallback_api);
-}
-function deriveContentKey(value) {
-    const raw = Buffer.from(str(value).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-    if (raw.length < 3) throw new Error('spade_a too short');
-    let v8 = raw.length - (raw[0] ^ raw[1] ^ raw[2]) + 47;
-    v8 = Math.min(v8, raw.length - 1);
-    if (v8 < 33) throw new Error('spade_a key length invalid');
-    const work = Buffer.from(raw.subarray(1, 1 + v8)); let a = 85; let b = 246;
-    for (let i = 0; i < v8; i += 1) {
-        const old = work[i]; const previous = i & 1 ? a : b;
-        if (i & 1) a = old; else b = old;
-        const pop = i.toString(2).split('1').length - 1;
-        work[i] = (-21 - pop + (previous ^ old)) & 255;
-    }
-    const hex = work.subarray(1, 33).toString('ascii');
-    if (!/^[0-9a-f]{32}$/i.test(hex)) throw new Error('App 视频密钥格式无效');
-    return Buffer.from(hex, 'hex');
-}
-
-function decryptSpadeUrl(value, seed) {
-    const encoded = str(value); if (!encoded) return '';
-    const raw = Buffer.from(encoded, 'base64');
-    if (raw.length < 5) throw new Error('spade URL ciphertext too short');
-    if (raw[0] !== 0xa8 || raw[2] !== 0x01 || raw[3] !== 0x00) throw new Error('spade URL header format error');
-    const cipherLength = Math.floor((raw.length - 4) / 16) * 16;
-    if (!cipherLength) throw new Error('spade URL ciphertext has no complete block');
-    const constants = Buffer.from('4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58', 'hex');
-    const h1 = crypto.createHash('sha512').update(seed).digest(); const h2 = crypto.createHash('sha512').update(Buffer.concat([h1, constants])).digest();
-    const decipher = crypto.createDecipheriv('aes-128-cbc', h2.subarray(0, 16), h2.subarray(16, 32));
-    decipher.setAutoPadding(false);
-    let plaintext = Buffer.concat([decipher.update(raw.subarray(4, 4 + cipherLength)), decipher.final()]);
-    if (plaintext.length) {
-        const padding = plaintext[plaintext.length - 1];
-        if (padding >= 1 && padding <= 16 && padding <= plaintext.length) plaintext = plaintext.subarray(0, plaintext.length - padding);
-    }
-    while (plaintext.length && plaintext[plaintext.length - 1] === 0) plaintext = plaintext.subarray(0, plaintext.length - 1);
-    return plaintext.toString('utf8');
-}
-
 function checkedUrl(value, domains) {
     let url;
     try { url = new URL(value); } catch (_) { throw Object.assign(new Error('App 片源地址格式无效'), { code: 'INVALID_RESPONSE' }); }
@@ -228,96 +184,38 @@ async function requestJson(url, options, deadline, signal) {
     throw Object.assign(new Error('App 片源跳转次数过多'), { code: 'SECURITY_BLOCKED' });
 }
 
-async function resolveVidEntry(vid, entry, requestedQuality, deadline, signal) {
-    const model = typeof entry?.video_model === 'string' ? jsonBody(entry.video_model) : entry?.video_model;
-    if (!model) throw Object.assign(new Error('App 接口未返回所选分集，已停止取址'), { code: entry?.video_model ? 'INVALID_RESPONSE' : 'MISSING_MODEL' });
-    const fallback = parseFallback(model.fallback_api);
-    if (!fallback) throw Object.assign(new Error('App 接口未返回本集片源地址'), { code: 'MISSING_MODEL' });
-    const outer = await requestJson(fallback, { headers: { 'User-Agent': VIDEO_UA } }, deadline, signal);
-    if ([outer, outer.video_info].some(value => Number(value?.Code || value?.code || 0) !== 0)) {
-        throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
-    }
-    const info = outer?.video_info?.data;
-    if (!info) throw Object.assign(new Error('App 接口未返回本集片源模型'), { code: 'MISSING_MODEL' });
-    const rows = Object.values(info?.video_list || {}).filter(item => item && (item.main_url || item.backup_url || Array.isArray(item.backup_url_list))).map(item => {
-        const codec = str(item.codec_type || item.video_meta?.codec_type).toLowerCase();
-        const codecRank = ['h264', 'avc', 'avc1'].includes(codec) ? 0 : ['hevc', 'h265', 'hvc1', 'hev1', 'bytevc1'].includes(codec) ? 1 : 2;
-        const quality = str(item.quality_desc || item.definition || item.height || item.vheight || item.video_meta?.definition);
-        const meta = item.video_meta || {};
-        const [width, height] = [[item.vwidth, item.vheight], [item.width, item.height], [meta.vwidth, meta.vheight], [meta.width, meta.height]]
-            .map(pair => pair.map(Number)).find(pair => pair.every(value => Number.isFinite(value) && value > 0)) || [0, 0];
-        const pixels = width && height ? Math.min(width, height) : Number(quality.match(/\d+/)?.[0] || 0);
-        return { item, codec, codecRank, quality, pixels, width, height };
-    }).filter(row => row.codecRank < 2 && meetsDownloadQuality(row, requestedQuality)).sort((a, b) => requestedQuality === 'auto'
-        ? a.codecRank - b.codecRank || b.pixels - a.pixels
-        : Math.min(a.width, a.height) - Math.min(b.width, b.height) || a.codecRank - b.codecRank);
-    if (!rows.length) throw new Error(requestedQuality === 'auto'
-        ? '本集暂未提供兼容的 H.264/HEVC 片源'
-        : `本集暂无尺寸可确认且满足 ${requestedQuality} 的 H.264/HEVC 片源，未降级`);
-    let lastError;
-    const variants = [];
-    const seen = new Set();
-    for (const selected of rows) {
-        try {
-            const spade = selected.item.spade_a || selected.item.encrypt_info?.spade_a;
-            const key = spade ? deriveContentKey(spade) : null;
-            for (const candidate of [selected.item.main_url, selected.item.backup_url, ...(Array.isArray(selected.item.backup_url_list) ? selected.item.backup_url_list : [])]) {
-                if (typeof candidate !== 'string' || !candidate) continue;
-                try {
-                    const media = info.key_seed
-                        ? decryptSpadeUrl(candidate, Buffer.from(info.key_seed, 'base64'))
-                        : cleanUrl(candidate);
-                    const url = checkedUrl(media, ['qznovelvod.com', 'fqnovelvod.com', 'douyinvod.com']);
-                    const contentKey = key ? key.toString('hex') : null;
-                    const identity = `${url}:${contentKey || ''}`;
-                    if (seen.has(identity)) continue;
-                    seen.add(identity);
-                    variants.push({ url, contentKey, codec: selected.codec === 'bytevc1' ? 'hevc' : selected.codec, source: 'app', vid,
-                        userAgent: VIDEO_UA, quality: requestedQuality === 'auto' ? selected.quality : requestedQuality,
-                        ...(requestedQuality === 'auto' ? {} : { width: selected.width, height: selected.height }) });
-                } catch (error) { lastError = error; }
-            }
-        } catch (error) { lastError = error; }
-    }
-    if (variants.length) return { ...variants[0], variants };
-    throw lastError?.code === 'SECURITY_BLOCKED' ? lastError
-        : Object.assign(new Error('本集片源地址或密钥无法解析'), { code: 'INVALID_RESPONSE' });
-}
+// 取链已切换为 jackotom v5 签名栈（vendor 为 ./app-playback）：2026-12-19 起上游对播放链路启用
+// 设备指纹风控，随机设备号 + 旧 gorgon 签名在取链接口全面返回空 body；
+// jackotom/hongguo-drama v10.0.2 的「注册匿名设备 + Medusa/Helios 载体」方案实测当日可用。
+// 分集列表 detail 接口仍走上方旧签名栈（当日实测仍通）。
+const appPlayback = require('./app-playback');
 
-// 批量取链：一次签名请求带多个 vid（App 真实批量行为），每 vid 各自解析 fallback_api。
-// 返回 { vid: result | null }；整批签名失败时上抛。
+// 批量取链：新接口按单集请求（App 真实行为），顶层限并发逐个拉取。
+// 返回 { vid: result | null }；风控级失败（SECURITY_BLOCKED）整体上抛。
 async function fetchAppPlayUrls(vids, options = {}) {
-    const requestedQuality = normalizeDownloadQuality(options.quality);
     const clean = [...new Set((Array.isArray(vids) ? vids : [vids]).map(v => String(v || '').trim()).filter(v => /^\d{1,30}$/.test(v)))];
-    if (!clean.length) return {};
-    const deadline = Date.now() + 12000 + clean.length * 4000;
-    const signal = AbortSignal.timeout(deadline - Date.now());
-    const payload = JSON.stringify({
-        biz_param: { detail_page_version: 0, device_level: 3, disable_digg_stat: false, need_all_video_definition: true, need_mp4_align: false, use_os_player: false, use_server_dns: false, video_platform: 1024 },
-        mixed_video_id_map: { '1004': clean },
-    });
-    const signed = signedVideoRequest(payload);
-    const response = await requestJson(signed.url, { method: 'POST', headers: signed.headers, data: signed.body }, deadline, signal);
-    if (Number(response.Code || response.code || 0) !== 0) throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
     const out = {};
-    for (const vid of clean) {
-        try {
-            out[vid] = await resolveVidEntry(vid, response.data?.[vid], requestedQuality, deadline, signal);
-        } catch (error) {
-            if (error?.code === 'SECURITY_BLOCKED') throw error;
-            out[vid] = null;
+    if (!clean.length) return out;
+    const queue = clean[Symbol.iterator]();
+    const workers = Array.from({ length: Math.min(3, clean.length) }, async () => {
+        for (;;) {
+            const { value: vid, done } = queue.next();
+            if (done) return;
+            try {
+                out[vid] = await appPlayback.fetchAppPlayUrl(vid, options);
+            } catch (error) {
+                if (error?.code === 'SECURITY_BLOCKED') throw error;
+                out[vid] = null;
+            }
         }
-        await new Promise(r => setTimeout(r, 100));
-    }
+    });
+    await Promise.all(workers);
     return out;
 }
 
 async function fetchAppPlayUrl(vid, options = {}) {
     if (!/^\d{1,30}$/.test(String(vid || ''))) throw new Error('分集编号无效');
-    const map = await fetchAppPlayUrls([vid], options);
-    const r = map[String(vid)];
-    if (!r) throw Object.assign(new Error('App 接口未返回所选分集，已停止取址'), { code: 'MISSING_MODEL' });
-    return r;
+    return appPlayback.fetchAppPlayUrl(vid, options);
 }
 
 // 分集列表：multi_video_detail/v1（签名 POST，JSON body），与取链同一签名栈、同一主机。

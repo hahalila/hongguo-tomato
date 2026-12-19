@@ -64,6 +64,23 @@ FFmpeg 是独立的第三方程序，本软件仅通过命令行调用其公开�
 并经 `N3urda/hongguoTV`（commit eea73e6）中转，出处声明保留在
 `src/native/app-source.js` 文件头。本软件整体同为 GPL-3.0，许可兼容。
 
+#### v5 播放签名栈（2026-12-19 vendor，jackotom/hongguo-drama v10.0.2）
+
+2026-12-19 上游对播放链路启用设备指纹风控后，按 v10.0.2 原样引入以下模块
+（vendor 为 `src/native/` 下同名文件，其中 `app-source.js` 改名 `app-playback.js`）：
+`app-playback.js`、`playback-v5.js`、`playback-signature.js`、`playback-device.js`、
+`source-policy.js`、`sdk-playback.js`、`child-env.js`、`request-signal.js`、
+`cover-url.js`、`download-quality.js`、`quality-options.json`。
+
+其内部算法出处（声明保留在各文件头）：
+
+- `playback-v5.js`（v5 Medusa/Helios/AesV3 载体）：改编自 `N3urda/hongguoTV`
+  commit 18c37c2 的 Signer.kt / AesV3.kt / V5Constants.kt（原始为 drpys 22261ad）；
+- `playback-signature.js`（551 Argus/Ladon）：改编自 `N3urda/hongguoTV`
+  commit 7444bb01 的 Argus.kt（上游署名 ch6vip/fqapp，GPL-3.0-only）；
+- `playback-device.js`（匿名设备注册）：改编自 `tsukiyo-zero/hongguoTV`
+  commit 38893185 的 DeviceRegister.kt（再上溯 `charlie901208/HGTV`，GPL-3.0-only）。
+
 ---
 
 ## 开发依赖
